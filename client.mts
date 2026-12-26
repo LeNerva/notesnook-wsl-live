@@ -313,6 +313,8 @@ export function newClient(core:Core,crypto:Crypto,signalR:SignalR,report:Report=
         catch(e) { saved=undefined; throw e; }
       }
       authorized = true;
+      // Bind gateway permissions to the authenticated account, never the typed email.
+      return user.id;
     },
     async resume(storage:SessionStore) {
       check(!authorized && !blocked && !saved && !kv.size);

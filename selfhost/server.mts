@@ -22,9 +22,10 @@ const mode=env.NN_MODE??'hosted';
 check(mode==='desktop'||mode==='hosted');
 check(['yes','no'].includes(env.NN_QUERY_KEY??'no'));
 function configuration(){
+  const approvalDir=env.NN_APPROVAL_DIR;
   if(mode==='desktop'){
     check(!env.NN_ORIGIN && !env.NN_BIND && !env.NN_KEY_DIR && env.NN_VAULT!=='yes' && env.NN_QUERY_KEY!=='yes');
-    return {desktop:true,origin:desktopOrigin};
+    return {desktop:true,origin:desktopOrigin,approvalDir};
   }
   const dir=env.CREDENTIALS_DIRECTORY??'/run/nn-mcp';
   check(dir && env.NN_ORIGIN);
@@ -32,7 +33,7 @@ function configuration(){
   const keyDir=env.NN_KEY_DIR;
   if(keyDir)check(!lstatSync(join(dir,'reader'),{throwIfNoEntry:false}));
   return {origin:env.NN_ORIGIN,cert:read('cert'),key:read('tls'),owner:read('owner'),
-    reader:keyDir?undefined:read('reader'),keyDir,queryKeys:env.NN_QUERY_KEY==='yes',
+    reader:keyDir?undefined:read('reader'),keyDir,approvalDir,queryKeys:env.NN_QUERY_KEY==='yes',
     ...(env.NN_VAULT==='yes'?{email:read('email'),password:read('password')}:{})};
 }
 function makeClient(){

@@ -10,9 +10,9 @@ import type {newClient} from '../client.mts';
 
 type Config=Access & {origin:string,desktop?:boolean,queryKeys?:boolean,
   cert?:string,key?:string,email?:string,password?:string};
-type Limits={loginMs?:number,sessionMs?:number,approveMs?:number};
+type Limits={loginMs?:number,approveMs?:number};
 type Question={kind:string,id:string,attempt?:number,resolve:(value:string)=>void,reject:(err:Error)=>void};
-type Pending={id:string,name:string,args:unknown,decide:(allow:boolean)=>void};
+type Pending={id:string,name:string,args:unknown,connected:()=>boolean,decide:(allow:boolean)=>void};
 type Client=ReturnType<typeof newClient>;
 
 const id=()=>randomBytes(16).toString('hex');
@@ -44,6 +44,9 @@ export function createGateway(config:Config,makeClient:()=>Client,stop:(revoked:
   const {origin,cert,key,desktop=false,queryKeys=false}=config;
   const access=accessControl(config);
   let generation=0;
+  let account:string|undefined,control=id();
+  const binding=()=>account && access.binding(origin,account);
+  const always=()=>access.approved(binding());
   const host=new URL(origin).host;
   const wire=readFileSync(new URL('./owner.html',import.meta.url),'utf8');
   let phase='idle',busy=false;
@@ -51,16 +54,13 @@ export function createGateway(config:Config,makeClient:()=>Client,stop:(revoked:
   let timer:NodeJS.Timeout|undefined, ending:Promise<void>|undefined;
   const vault=config.email!==undefined;
   const state=()=>({phase,vault,managed:!!config.keyDir,configured:access.configured(),queryKeys,
+    control,always:always(),saved:access.hasApproval(),canRemember:access.canRemember && !!binding(),
     question:question && {kind:question.kind,id:question.id,attempt:question.attempt},
     pending:pending && {name:pending.name,args:pending.args,id:pending.id}});
-  function deadline(ms:number) {
-    clearTimeout(timer);
-    timer=setTimeout(()=>{void close()},ms);
-    timer.unref();
-  }
   function close() {
     if(ending) return ending;
     phase='closing';
+    account=undefined;
     clearTimeout(timer);
     question?.reject(Error('Cancelled'));
     question=undefined;
@@ -72,7 +72,7 @@ export function createGateway(config:Config,makeClient:()=>Client,stop:(revoked:
       try{ revoked=await client?.close()===true; }catch{}
       clearTimeout(watchdog);
       phase=revoked?'logged-out':'logout-unconfirmed';
-      // Recycle the process so Core, credentials and the mirror have a bounded lifetime.
+      // Discard the in-memory Core session and mirror on shutdown.
       stop(revoked);
     })();
     return ending;
@@ -84,13 +84,16 @@ export function createGateway(config:Config,makeClient:()=>Client,stop:(revoked:
   }
   async function start() {
     phase='login';
-    deadline(limits.loginMs??300000);
+    timer=setTimeout(()=>{void close()},limits.loginMs??300000);
+    timer.unref();
     try{
       client=makeClient();
-      await client.login(ask);
+      const user=await client.login(ask);
       if(phase!=='login')return;
+      clearTimeout(timer);
+      account=user;
+      control=id();
       phase='ready';
-      deadline(limits.sessionMs??1800000);
     }catch{void close()}
   }
   function answer({value,id:ref}:Record<string,unknown>) {
@@ -115,7 +118,7 @@ export function createGateway(config:Config,makeClient:()=>Client,stop:(revoked:
     if(phase!=='ready'||busy||res.destroyed)throw Error('Unavailable');
     busy=true;
     try{
-      const accepted=await new Promise(resolve=>{
+      const accepted=always() || await new Promise<boolean>(resolve=>{
         const ref=id();
         const alarm=setTimeout(()=>decide(false),limits.approveMs??45000);
         const cancel=()=>decide(false);
@@ -126,13 +129,14 @@ export function createGateway(config:Config,makeClient:()=>Client,stop:(revoked:
           pending=undefined;
           resolve(allow);
         }
-        pending={name,args,id:ref,decide};
+        pending={name,args,id:ref,connected:()=>!res.destroyed,decide};
         res.once('close',cancel);
       });
       if(!accepted||phase!=='ready'||res.destroyed)throw Error('Denied');
       if(!client)throw Error('Unavailable');
+      const revision=control;
       const data=await client.call(name,args);
-      if(phase!=='ready')throw Error('Expired');
+      if(phase!=='ready'||revision!==control)throw Error('Expired');
       return data;
     }finally{busy=false}
   }
@@ -206,6 +210,7 @@ export function createGateway(config:Config,makeClient:()=>Client,stop:(revoked:
             else generated=access.rotate();
           }catch{return send(503)}
           generation++;
+          control=id();
           pending?.decide(false);
           return send(200,{...state(),generated});
         }
@@ -214,6 +219,20 @@ export function createGateway(config:Config,makeClient:()=>Client,stop:(revoked:
         case 'decision':
           if(!pending||msg.id!==pending.id||typeof msg.allow!=='boolean')return send(409);
           pending.decide(msg.allow);break;
+        case 'allow-always':{
+          const scope=binding();
+          if(phase!=='ready'||!scope||!access.canRemember||always()||msg.control!==control||
+             (pending ? msg.id!==pending.id||!pending.connected() : busy||msg.id!==undefined))return send(409);
+          try{access.remember(scope)}catch{return send(503)}
+          control=id();
+          pending?.decide(true);
+          break;
+        }
+        case 'revoke-approval':
+          if(!['ready','idle'].includes(phase)||msg.control!==control||!access.hasApproval())return send(409);
+          try{access.revokeApproval()}catch{send(503);void close();return}
+          control=id();
+          break;
         case 'logout':send(202,{phase:'closing'});void close();return;
         default:return send(400);
       }

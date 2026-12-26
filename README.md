@@ -11,7 +11,9 @@ Search and read synced Notesnook notes with `search_notes` and `read_note`. One 
 | Access | No API key. Direct loopback only | Reader key required, including for LAN and loopback clients |
 | Login | HTML page with interactive MFA | Owner key, then HTML login or Infisical credentials and interactive MFA |
 
-Both modes require owner approval for **each** search and read. Leave the page open. A login can register a new sync device and a search can fetch the full synced account into memory. Sessions last up to 30 minutes. The reader key does not keep Notesnook signed in.
+Both Docker modes ask before each search or read by default. **Allow always** remembers permission for both tools across restarts. It applies to every local program on desktop or every client with the hosted reader key. Choose **Revoke approval** to restore prompts. MCP clients may also ask separately.
+
+Docker has no signed-in time limit. **End session** requests logout and keeps your approval. Restarting the container or losing the Notesnook session requires a fresh sign-in. Login can register a new sync device and a search can fetch the full synced account into memory.
 
 **ChatGPT web** needs a [reachable HTTPS endpoint or Secure MCP Tunnel](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) and [OAuth 2.1](https://developers.openai.com/plugins/build/auth) for authenticated access. This image does not yet implement OAuth. A URL containing an API key does not replace it.
 
@@ -24,10 +26,12 @@ These setup instructions were AI-written. You can give an AI agent the [MCP setu
 After the first GHCR publication, replace `OWNER/REPOSITORY` with the lowercase GitHub path. Use native Linux or [Docker Desktop with host networking](https://docs.docker.com/engine/network/drivers/host/). The container binds only to IPv4 loopback. Do not publish ports or proxy this mode.
 
 ```sh
-docker run --rm -d --name notesnook-mcp --network host --read-only --cap-drop ALL --security-opt no-new-privileges=true --ulimit core=0 -e NN_MODE=desktop ghcr.io/OWNER/REPOSITORY:latest
+docker run --rm -d --name notesnook-mcp --network host --read-only --cap-drop ALL --security-opt no-new-privileges=true --ulimit core=0 -e NN_MODE=desktop -e NN_APPROVAL_DIR=/var/lib/nn-keys -v notesnook-approvals:/var/lib/nn-keys ghcr.io/OWNER/REPOSITORY:latest
 ```
 
 Open [Session control](http://127.0.0.1:8787/), select **Start sign-in** and follow the prompts. Add the [local MCP endpoint](CHATGPT-MCP.md#1-docker) to your client. Select **End session** to request logout and stop the container.
+
+The private Docker volume stores only a digest for the approved account. Reuse the same volume after upgrades. Omit both `NN_APPROVAL_DIR` and the volume to require an approval each time. Docker keeps Notesnook tokens, decryption keys and synced notes in memory.
 
 **Use only on a trusted single-user computer.** Local programs can access the controls, approve tools and request note text. A container with host networking can reach host services. If host networking is unavailable or the connection appears nonlocal, use [keyed HTTPS](selfhost/README.md) or the Docker-free setup.
 
@@ -58,7 +62,7 @@ The [opt-in updater](automation/README.md) checks stable Notesnook releases hour
 ## Follow-ups to implement
 
 - [ ] Add OAuth 2.1 for ChatGPT web and verify tool discovery, per-call approval and revocation with a disposable account.
-- [ ] Add opt-in automatic sign-in for self-hosted deployments using a TOTP secret stored in Infisical to generate MFA codes. Keep interactive MFA as the default and require owner approval for each tool call.
+- [ ] Add opt-in automatic sign-in for self-hosted deployments using a TOTP secret stored in Infisical to generate MFA codes. Keep interactive MFA and per-call approval as defaults.
 - [ ] Verify the first [GHCR workflow](.github/workflows/ghcr.yml) run from a clean checkout on both native runners. Pull the resulting AMD64 and ARM64 images on separate hosts and check the multi-architecture index.
 - [ ] Exercise container credential mounts, HTTPS, logout and restart under rootless Docker and SELinux.
 - [ ] Run the [Ansible container playbook](selfhost/deploy.yml) on a staging AlmaLinux host. Test a second unchanged run, key rotation, certificate renewal, rollback and uninstall.
@@ -84,7 +88,7 @@ Original project code and documentation use [GPL-3.0-or-later](LICENSE), matchin
 | Create, edit, delete, move, publish, tag or upload notes | No MCP tool or outbound operation for these actions. No full sync or push. |
 | Inbox | No tool, posting, local import or Inbox decryption. The reader rejects nonempty or malformed Inbox deliveries. This interrupts the fetch and invalidates the session mirror. Earlier device metadata changes may already have occurred. See [delivery analysis](DELIVERY.md). |
 | Sign-in and device state | Core requests normal sync, offline and identity scopes, may send email/SMS MFA and registers a device. The server can record a session, refresh tokens, update last access, mark deliveries acknowledged and update device sync state. These are real server-side changes. |
-| Shutdown | Ctrl+C or a 30-minute deadline ends local serving. Ordinary login attempts token revocation. Remembered Windows sessions retain the token. Review and revoke sessions and device records in Notesnook. Repeated starts may accumulate devices. |
+| Shutdown | Docker runs until stopped or signed out. The separate terminal helper still stops on Ctrl+C or after 30 minutes. Ordinary logout attempts token revocation. Remembered Windows sessions retain the token. Review and revoke sessions and device records in Notesnook. Repeated starts may accumulate devices. |
 
 No server-enforced read-only scope was established. The worker limits Core HTTP operations, rejects redirects on that path, blocks normal send/upload paths and uses only the fetch RPC in its own SignalR code. These controls depend on trusted dependencies. They are not an OS firewall. Do not use with real data if even device/account metadata changes are unacceptable.
 

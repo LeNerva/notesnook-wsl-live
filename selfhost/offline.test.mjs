@@ -10,7 +10,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {Script} from 'node:vm';
 import {fileURLToPath} from 'node:url';
 import {spawn} from 'node:child_process';
-import {mkdtempSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,lstatSync,existsSync,symlinkSync,renameSync} from 'node:fs';
 import {createGateway,verifyConfig} from './gateway.mts';
 import {desktopOrigin,localPeer,accessControl} from './access.mts';
 
@@ -46,9 +46,11 @@ async function setup(t,vault=false,limits={},settings=cfg) {
      if(limits.retryCode)assert.equal(await ask('code-app',1),'000000');
      assert.equal(await ask('code-app',limits.retryCode?2:1),'012345');
      assert.equal(await ask('password'),'fixture-only');
+     return limits.account??'fixture-user-id';
    },
    async call(name,args){
      events.push(name);prompts.push(args);
+     if(limits.delay)await limits.delay;
      return name==='read_note'?{text:'fixture text'}:{matches:[{title:'example'}]};
    },
    async close(){events.push('close');return true}
@@ -153,11 +155,132 @@ test('unanswered requests expire without a fetch',async t=>{
  assert((await mcp(search)).body.result.isError);
  assert.deepEqual(events,['start']);
 });
-test('session expiry cancels pending reads',async t=>{
- const events=await setup(t,false,{sessionMs:200});
+test('an unfinished login expires but a signed-in gateway has no time limit',async t=>{
+ await t.test('login deadline',async t=>{
+   const events=await setup(t,false,{loginMs:50});
+   await ctl('start');
+   await wait(100);
+   assert.deepEqual(events,['start','close','stopped']);
+ });
+ t.mock.timers.enable({apis:['setTimeout']});
+ const events=await setup(t);
  await login();
- assert((await mcp(search)).body.result.isError);
+ t.mock.timers.tick(24*60*60*1000);
+ assert.equal((await state()).phase,'ready');
+ assert.deepEqual(events,['start']);
+ const req=mcp(search);
+ await pending();
+ await ctl('logout');
+ assert((await req).body.result.isError);
  assert.deepEqual(events,['start','close','stopped']);
+});
+test('persistent approval applies only after reauthentication with the same account, origin and keys',async t=>{
+ const approvalDir=mkdtempSync('/tmp/approval-'),settings={...cfg,approvalDir};
+ const file=approvalDir+'/approval.sha256';
+ const permit=(control,id)=>ctl('allow-always',{control,id});
+ await t.test('require owner and current request, persist both tools without storing secrets',async t=>{
+   const events=await setup(t,false,{},settings);
+   const initial=await state();
+   assert.equal((await permit(initial.control)).status,409);
+   await login();
+   const {control}=await state();
+   assert.equal((await permit(initial.control)).status,409);
+   const req=mcp(search),p=await pending();
+   assert.equal((await permit(control)).status,409);
+   assert.equal((await permit(control,'stale')).status,409);
+   assert.equal((await send('/owner',reader,{action:'allow-always',control,id:p.id},{Origin:origin})).status,401);
+   assert(!existsSync(file));
+   const result=await permit(control,p.id);
+   assert.equal(result.body.always,true);
+   assert((await req).body.result.content);
+   assert.equal((await permit(control,p.id)).status,409);
+   assert((await mcp(read)).body.result.content);
+   assert((await mcp(rpc('tools/call',{name:'delete_note',arguments:{}}))).body.error);
+   assert((await mcp(rpc('tools/call',{name:'search_notes',arguments:{query:''}}))).body.result.isError);
+   assert.deepEqual(events,['start','search_notes','read_note']);
+   assert.equal(lstatSync(file).mode&0o777,0o600);
+   const marker=readFileSync(file,'utf8');
+   assert.match(marker,/^[a-f0-9]{64}$/);
+   assert(![reader,owner].includes(marker));
+   assert(!JSON.stringify(await state()).includes('fixture-user-id'));
+   await ctl('logout');
+   assert(existsSync(file));
+ });
+ const a=accessControl(settings);
+ for(const [opts,url] of [[{owner:random()},origin],[{reader:random()},origin],[{},'https://other.invalid']]){
+   const other=accessControl({...settings,...opts});
+   assert(!other.approved(other.binding(url,'fixture-user-id')));
+ }
+ assert(a.approved(a.binding(origin,'fixture-user-id')));
+ await t.test('different account still prompts',async t=>{
+   const events=await setup(t,false,{account:'different-user'},settings);
+   await login();
+   assert(!(await state()).always);
+   const reply=mcp(read),p=await pending();
+   await ctl('decision',{id:p.id,allow:false});
+   assert((await reply).body.result.isError);
+   assert.deepEqual(events,['start']);
+ });
+ await t.test('same account resumes approval, revoke restores prompts',async t=>{
+   const events=await setup(t,false,{},settings);
+   assert((await mcp(search)).body.result.isError);
+   assert(!(await state()).always);
+   await login();
+   const {control,always}=await state();
+   assert(always);
+   for(const req of [search,read])assert((await mcp(req)).body.result.content);
+   assert.equal((await send('/owner',reader,{action:'revoke-approval',control},{Origin:origin})).status,401);
+   assert.equal((await ctl('revoke-approval',{control})).status,200);
+   assert.equal((await permit(control)).status,409);
+   assert(!existsSync(file));
+   const req=mcp(read),p=await pending();
+   await ctl('decision',{id:p.id,allow:false});
+   assert((await req).body.result.isError);
+   assert.deepEqual(events,['start','search_notes','read_note']);
+ });
+ await t.test('revocation survives restart, ready page may explicitly opt in again',async t=>{
+   await setup(t,false,{},settings);
+   await login();
+   const s=await state();
+   assert(!s.always && !s.saved);
+   assert.equal((await permit(s.control)).body.always,true);
+ });
+ await t.test('revoke while signed out',async t=>{
+   await setup(t,false,{},settings);
+   const s=await state();
+   assert(s.saved && !s.always);
+   assert.equal((await ctl('revoke-approval',{control:s.control})).status,200);
+   assert(!existsSync(file));
+ });
+});
+test('revocation suppresses a result while an automatic read is in progress',async t=>{
+ const {promise,resolve}=Promise.withResolvers();
+ const events=await setup(t,false,{delay:promise},{...cfg,approvalDir:mkdtempSync('/tmp/revoke-')});
+ await login();
+ const {control}= (await ctl('allow-always',{control:(await state()).control})).body;
+ const req=mcp(read);
+ for(let i=0;i<50 && events.length<2;i++)await wait(5);
+ assert.deepEqual(events,['start','read_note']);
+ assert.equal((await ctl('revoke-approval',{control})).status,200);
+ resolve();
+ assert((await req).body.result.isError);
+});
+test('no writable state or an expired request cannot grant automatic access',async t=>{
+ const approvalDir=mkdtempSync('/tmp/unavailable-');
+ const file=approvalDir+'/approval.sha256';
+ symlinkSync('/tmp/cert.pem',file);
+ assert.throws(()=>accessControl({...cfg,approvalDir}));
+ renameSync(file,file+'.moved');
+ const events=await setup(t,false,{approveMs:150},{...cfg,approvalDir});
+ await login();
+ const req=mcp(search),{id}=await pending();
+ const control=(await state()).control;
+ assert((await req).body.result.isError);
+ assert.equal((await ctl('allow-always',{control,id})).status,409);
+ renameSync(approvalDir,approvalDir+'-moved');
+ assert.equal((await ctl('allow-always',{control})).status,503);
+ assert(!(await state()).always);
+ assert.deepEqual(events,['start']);
 });
 test('failed key attempts are throttled',async t=>{
  await setup(t);
@@ -209,8 +332,13 @@ test('managed keys are owner-only, durable, revocable and can authorize a URL-on
  assert.deepEqual(events,['start']);
  assert.equal((await mcp(list,token)).status,401);
  assert.equal((await mcp(list,rotated)).status,200);
+ assert((await ctl('allow-always',{control:(await state()).control})).body.always);
+ const next=(await ctl('rotate-key')).body;
+ assert(!next.always && !next.saved);
+ assert((await ctl('allow-always',{control:next.control})).body.always);
  assert.equal((await ctl('revoke-key')).status,200);
- assert.equal((await mcp(list,rotated)).status,401);
+ assert.equal((await mcp(list,next.generated)).status,401);
+ assert(!(await state()).saved);
  assert(!accessControl(managed).configured());
 });
 test('static deployments reject query credentials by default and cannot replace mounted keys',async t=>{
@@ -218,6 +346,10 @@ test('static deployments reject query credentials by default and cannot replace 
  assert.equal((await ctl('create-key')).status,403);
  assert.equal((await ctl('rotate-key')).status,403);
  assert.equal((await send('/mcp?apikey='+reader,null,search)).status,404);
+ await login();
+ const s=await state();
+ assert(!s.canRemember);
+ assert.equal((await ctl('allow-always',{control:s.control})).status,409);
 });
 const local=(path,data,headers={})=>new Promise((resolve,reject)=>{
    const r=http.request(desktopOrigin+path,{agent:false,method:data?'POST':'GET',
@@ -227,7 +359,11 @@ const local=(path,data,headers={})=>new Promise((resolve,reject)=>{
    r.on('error',reject);r.end(data?JSON.stringify(data):undefined);
 });
 test('packaged desktop login page and discovery work without certificates or keys',async t=>{
- const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mts',import.meta.url))],{env:{NN_MODE:'desktop'},stdio:'ignore'});
+ const approvalDir=mkdtempSync('/tmp/desktop-state-');
+ const saved=accessControl({approvalDir});
+ saved.remember(saved.binding(desktopOrigin,'fixture-user-id'));
+ const child=spawn(process.execPath,[fileURLToPath(new URL('./server.mts',import.meta.url))],{
+   env:{NN_MODE:'desktop',NN_APPROVAL_DIR:approvalDir},stdio:'ignore'});
  t.after(()=>{if(child.exitCode===null)child.kill('SIGKILL')});
  let page;
  for(let i=0;i<80;i++){
@@ -240,7 +376,14 @@ test('packaged desktop login page and discovery work without certificates or key
  for(const h of [{Host:'example.invalid'},{Origin:'https://example.invalid'},{'X-Forwarded-For':'127.0.0.1'},{'X-API-Key':reader}])
    assert.equal((await local('/mcp',list,h)).status,403);
  assert.equal((await local('/owner',{action:'state'})).status,403);
- assert.equal(JSON.parse((await local('/owner',{action:'state'},{Origin:desktopOrigin})).body).phase,'idle');
+ const idle=JSON.parse((await local('/owner',{action:'state'},{Origin:desktopOrigin})).body);
+ assert.equal(idle.phase,'idle');
+ assert(idle.saved && !idle.always);
+ assert(JSON.parse((await local('/mcp',read)).body).result.isError);
+ const revoke={action:'revoke-approval',control:idle.control};
+ assert.equal((await local('/owner',revoke)).status,403);
+ assert.equal((await local('/owner',revoke,{Origin:desktopOrigin})).status,200);
+ assert(!accessControl({approvalDir}).hasApproval());
  assert.equal((await local('/owner',{action:'create-key'},{Origin:desktopOrigin})).status,403);
  const done=once(child,'exit');child.kill('SIGTERM');assert.equal((await done)[0],0);
 });
@@ -274,7 +417,8 @@ test('packaged service boots idle and lists tools without starting sign-in',asyn
 // Exercise the delivered page script with a minimal DOM, real TLS and a synthetic owner.
 // This covers button routing and state transitions, not browser rendering or trust stores.
 for(const desktop of [false,true])test((desktop?'Desktop stdio':'Managed HTTPS')+' HTML login, MFA retry, approval and logout',async t=>{
- const settings=desktop?{desktop,origin:desktopOrigin}:{...cfg,keyDir:mkdtempSync('/tmp/ui-'),reader:undefined,queryKeys:true};
+ const settings=desktop?{desktop,origin:desktopOrigin,approvalDir:mkdtempSync('/tmp/desktop-')}:
+   {...cfg,keyDir:mkdtempSync('/tmp/ui-'),reader:undefined,queryKeys:true};
  const events=await setup(t,false,{retryCode:true},settings);
  const page=desktop?await local('/'):await send('/',null,undefined,{},'GET');
  const code=page.body.split(/<script nonce="[^"]+">/)[1].split('</script>')[0];
@@ -304,6 +448,9 @@ for(const desktop of [false,true])test((desktop?'Desktop stdio':'Managed HTTPS')
  }
  async function submit(value,expectedType){
    const input=panel.querySelector('input');
+   const row=panel.querySelector('form').children.find(el=>el.className==='actions');
+   assert.deepEqual(row.children.map(el=>[el.textContent,el.type]),value===owner?
+     [['Unlock controls','submit']]:[['Continue','submit'],['End session','button']]);
    assert.equal(input?.type,expectedType);input.value=value;
    panel.querySelector('form').onsubmit({preventDefault(){}});
    assert.equal(input.value,'');
@@ -334,6 +481,8 @@ for(const desktop of [false,true])test((desktop?'Desktop stdio':'Managed HTTPS')
  await submit('012345','password');await tick();
  await submit('fixture-only','password');await tick();
  assert(panel.all().some(el=>el.textContent==='Ready for requests'));
+ assert(panel.all().some(el=>el.textContent==='Allow always'));
+ assert(panel.all().some(el=>el.textContent?.includes('No session time limit')));
  let result;
  if(desktop){
    const child=spawn(process.execPath,[fileURLToPath(new URL('./stdio.mts',import.meta.url))],{env:{NN_MODE:'desktop'}});
@@ -352,8 +501,14 @@ for(const desktop of [false,true])test((desktop?'Desktop stdio':'Managed HTTPS')
    if(panel.all().some(el=>el.textContent==='Allow once'))break;
    await wait(15);
  }
- await click('Allow once');
+ await click(desktop?'Allow always':'Allow once');
  assert((await result).body.result.content);
+ if(!desktop)await click('Allow always');
+ assert(panel.all().some(el=>el.textContent?.includes(desktop?'All local programs':'All clients with the reader key')));
+ const automatic=desktop?JSON.parse((await local('/mcp',read)).body):(await mcp(read,token)).body;
+ assert(automatic.result.content);
+ await click('Revoke approval');
+ assert(panel.all().some(el=>el.textContent==='Allow always'));
  await click('End session');
- assert.deepEqual(events,['start','search_notes','close','stopped']);
+ assert.deepEqual(events,['start','search_notes','read_note','close','stopped']);
 });

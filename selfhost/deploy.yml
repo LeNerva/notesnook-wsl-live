@@ -107,9 +107,12 @@
         security_opts: ["no-new-privileges:true"]
         ulimits: ["core:0:0"]
         ports: ["{{ nn_bind }}:8443:8443"]
-        volumes: ["{{ nn_dir }}:/run/nn-mcp:ro,Z"]
+        volumes:
+          - "{{ nn_dir }}:/run/nn-mcp:ro,Z"
+          - "notesnook_mcp_approvals:/var/lib/nn-keys"
         env:
           NN_MODE: hosted
+          NN_APPROVAL_DIR: /var/lib/nn-keys
           NN_ORIGIN: "https://{{ nn_hostname }}:8443"
           NN_VAULT: "{{ ('yes' if nn_saved_login else 'no') | string }}"
 

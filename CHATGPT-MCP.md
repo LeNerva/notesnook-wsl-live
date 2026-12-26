@@ -10,7 +10,7 @@ Choose one setup. Login can register a device, and a search can refresh your ent
 
 Start the container with the [desktop command](README.md#1-docker) or set `NN_IMAGE` to your GHCR image and run `docker compose -f selfhost/docker/desktop.yml up -d`. Desktop requires host networking. Only direct loopback clients qualify. No API key or TLS setup is needed. Keep this mode off shared systems and reverse proxies.
 
-1. Open [Session control](http://127.0.0.1:8787/) and sign in. Leave it open for approvals.
+1. Open [Session control](http://127.0.0.1:8787/) and sign in. Leave it open for prompts or select **Allow always** for both tools across restarts. This covers all local programs. **Revoke approval** restores prompts. Docker has no session timer. Sign in again after a restart.
 2. In **Settings → MCP servers**, add `notesnook_live` using Streamable HTTP at `http://127.0.0.1:8787/mcp`. Allow only `search_notes` and `read_note`, prompt for each call and allow a 180-second timeout.
 3. For stdio clients such as Claude Desktop's local MCP configuration, use the following instead. Docker must be available to the desktop app. The fixed command opens a relay to the existing session. Do not grant an agent general Docker access.
 

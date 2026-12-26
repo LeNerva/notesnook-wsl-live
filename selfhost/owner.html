@@ -9,12 +9,14 @@ small{color:#466760;letter-spacing:.12em;font-weight:650}h1{font-size:30px;lette
 p{color:#415851}input,button{font:inherit;padding:11px 14px;border-radius:9px}input{width:100%;border:1px solid #8a9d95;margin:8px 0}
 button{background:#126250;border:0;color:white;cursor:pointer;margin:8px 6px 0 0;font-weight:600}button.alt{background:#e9eeea;color:#31443d}
 button:focus-visible,input:focus-visible{outline:3px solid #d49c36}button:disabled{opacity:.6}
+.actions{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px}
+.actions button{margin:0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f5f7f5;padding:12px;border-radius:8px;unicode-bidi:plaintext}
 footer{font-size:14px;color:#52675f;margin:18px 4px}#error{color:#963919}
 </style>
 <main><small>NOTESNOOK / PRIVATE MCP</small><h1>Session control</h1>
 <article><div id="content"></div><div id="error" role="status"></div></article>
-<footer>Keep this tab open to approve each search or read. Closing it does not end a running session. Use End session to request logout.</footer></main>
+<footer>Closing this tab keeps you signed in. End session requests logout without clearing saved approvals.</footer></main>
 <script nonce="__NONCE__">
 'use strict';
 const desktop=__DESKTOP__;
@@ -23,8 +25,8 @@ let key='',last='',busy=false;
 function element(tag,text,parent=panel){
  const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
 }
-function button(label,fn,alt=false){
- const b=element('button',label);b.type='button';b.onclick=fn;if(alt)b.className='alt';
+function button(label,fn,alt=false,parent=panel){
+ const b=element('button',label,parent);b.type='button';b.onclick=fn;if(alt)b.className='alt';
 }
 function reset(message=''){
  key='';last='';panel.replaceChildren();statusLine.textContent=message;
@@ -48,6 +50,21 @@ function manage(s){
    button(label,()=>{if(confirm(label+' for all clients?'))request({action})},true);
  }
 }
+function approvals(s){
+ const who=desktop?'All local programs':'All clients with the reader key';
+ if(s.saved){
+   element('p',s.always?who+' can search and read without asking. This permission survives restarts.':
+     'A saved approval exists for a previous sign-in.');
+   button('Revoke approval',()=>request({action:'revoke-approval',control:s.control}),true);
+ }
+ if(s.always||s.phase!=='ready')return;
+ if(!s.pending)element('p','Keep this tab open for approvals. Unanswered requests expire after 45 seconds.');
+ if(s.canRemember){
+   element('p','“Allow always” lets '+who.toLowerCase()+' search and read this account across restarts until revoked.'+
+     (s.saved?' This replaces the previous approval.':''));
+   button('Allow always',()=>request({action:'allow-always',control:s.control,id:s.pending?.id}));
+ }else if(desktop||s.configured)element('p','Saving approvals requires a private approval volume.');
+}
 function reveal(s){
  last='';panel.replaceChildren();
  element('h2','Save your reader key');
@@ -64,8 +81,10 @@ function field(title,type,action,fn){
  const f=element('form','');f.autocomplete='off';
  const label=element('label',title,f),input=element('input','',label);
  input.type=type;input.required=true;input.autocomplete='off';input.spellcheck=false;
- element('button',action,f).type='submit';input.focus();
+ const actions=element('div','',f);actions.className='actions';
+ element('button',action,actions).type='submit';input.focus();
  f.onsubmit=e=>{e.preventDefault();if(busy)return;const v=input.value;input.value='';fn(v)};
+ return actions;
 }
 function render(s){
  const signature=JSON.stringify(s);if(signature===last)return;
@@ -75,8 +94,9 @@ function render(s){
    element('p','Signing in can send a code and register a device. '+(desktop?'Only use this on a trusted computer. Local programs can control this session.':s.vault?'Use the email and password supplied by the server.':'Enter credentials here over HTTPS.')+' MFA remains interactive.');
    button('Start sign-in',()=>request({action:'start'}));
    if(!desktop)button('Lock controls',()=>reset(),true);
-   manage(s);return;
+   approvals(s);manage(s);return;
  }
+ let actions=panel;
  if(s.question){
    const {kind,id}=s.question;
    const send=value=>request({action:'answer',id,value});
@@ -87,7 +107,7 @@ function render(s){
    }else{
      const labels={email:'Notesnook email',password:'Notesnook password','code-app':'Authenticator code (TOTP)','code-email':'Email code','code-sms':'SMS code'};
      if(s.question.attempt>1)element('p','Code rejected. Enter a valid code (attempt '+s.question.attempt+' of 3).');
-     field(labels[kind],kind==='email'?'email':'password','Continue',send);
+     actions=field(labels[kind],kind==='email'?'email':'password','Continue',send);
    }
  }else if(s.pending){
    element('h2','Allow this request?');
@@ -95,14 +115,16 @@ function render(s){
    element('pre',JSON.stringify({tool:s.pending.name,arguments:s.pending.args},null,2));
    const decide=allow=>request({action:'decision',id:s.pending.id,allow});
    button('Deny',()=>decide(false),true);button('Allow once',()=>decide(true));
+   approvals(s);
  }else{
    element('h2',s.phase==='ready'?'Ready for requests':s.phase==='login'?'Signing in…':'Ending session…');
    if(s.phase==='ready'){
-     element('p','Search and read only. Requests expire after 45 seconds. This session lasts up to 30 minutes.');
+     element('p','Search and read only. No session time limit. Sign in again after a restart or if your Notesnook session expires.');
+     approvals(s);
      manage(s);
    }
  }
- button('End session',()=>request({action:'logout'}),true);
+ button('End session',()=>request({action:'logout'}),true,actions);
 }
 async function request(body={action:'state'}){
  if(busy||(!key&&!desktop))return;
@@ -111,6 +133,8 @@ async function request(body={action:'state'}){
    const r=await fetch('/owner',{method:'POST',headers:{'Content-Type':'application/json',...(desktop?{}:{'X-API-Key':key})},
      body:JSON.stringify(body),credentials:'omit',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000)});
    if(r.status===409){statusLine.textContent='Invalid or expired step. Check the current prompt.';return}
+   if(r.status===503 && body.action==='allow-always'){statusLine.textContent='Could not save approval. Check the private volume.';return}
+   if(r.status===503 && body.action==='revoke-approval')return reset('Could not remove the saved approval. The service is stopping. Check the private volume before signing in again.');
    if(!r.ok)throw Error();
    if(body.action==='logout')return reset('Logout requested. Verify the Notesnook session before reconnecting.');
    const s=await r.json();

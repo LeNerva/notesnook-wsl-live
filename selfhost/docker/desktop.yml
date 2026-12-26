@@ -5,6 +5,9 @@ services:
     network_mode: host
     environment:
       NN_MODE: desktop
+      NN_APPROVAL_DIR: /var/lib/nn-keys
+    volumes:
+      - desktop-approvals:/var/lib/nn-keys
     user: "10001:10001"
     read_only: true
     cap_drop: [ALL]
@@ -13,3 +16,5 @@ services:
     ulimits:
       core: 0
     stop_grace_period: 15s
+volumes:
+  desktop-approvals:

@@ -26,7 +26,15 @@ docker compose -f selfhost/docker/hosted.yml up -d
 ```
 
 3. Open `https://notes.internal.example:8443/` with the matching TLS hostname and unlock it using the owner key. Select **Create API key**. Save the reader key now. It appears once. The server stores its SHA-256 digest in a private named volume. Missing keys leave MCP locked. Never share this volume across replicas.
-4. Configure your MCP client with the reader key, sign in on the owner page and approve each tool request. **Replace key** and **Revoke key** invalidate the old credential and cancel pending approvals. Rotation cannot recall previously delivered results. Restarting retains the reader digest but requires another Notesnook login. Removing the volume destroys the saved digest.
+4. Configure your MCP client with the reader key and sign in on the owner page. **Replace key** and **Revoke key** invalidate the old credential, cancel pending approvals and clear **Allow always**. Restarting retains the reader digest but requires another Notesnook login. Removing the volume destroys both saved digests.
+
+### Remembering approvals
+
+By default each search and read waits up to 45 seconds for approval. **Allow always** on the ready page or a pending request allows **both tools for all clients using the reader key**. Close the tab if you like. The connector has no signed-in time limit. Notesnook can still expire or revoke the session.
+
+**Revoke approval** restores per-call prompts, even from the signed-out page. It suppresses any result still being fetched. It cannot recall delivered results or undo sync metadata changes. **End session** requests logout and leaves the approval in place for your next login. Client-side prompts remain independent.
+
+The named volume holds one approval digest bound to the account ID, origin, owner key and reader key. A different account or key requires a new approval. Revoke before switching accounts, rolling back keys or restoring a backup. Never share the volume across instances. Ansible and the static-key Compose example use `NN_APPROVAL_DIR=/var/lib/nn-keys`. Managed keys use `NN_KEY_DIR` for both digests. With neither directory configured, only per-call approval is available. The approval file contains no login credentials, tokens, decryption keys or note data.
 
 ### URL-only clients
 
@@ -65,7 +73,7 @@ Edit the [inventory](inventory.example.yml) to set the host, private address, TL
 | Infisical secret | When required |
 |---|---|
 | `NN_OWNER_KEY`, `NN_READER_KEY` | Always. Generate each separately with `openssl rand -hex 32`. Store exactly 64 lowercase hex characters per key. |
-| `NN_EMAIL`, `NN_PASSWORD` | Only for `nn_use_saved_login: true`. The default is manual sign-in. MFA and tool approvals stay interactive. |
+| `NN_EMAIL`, `NN_PASSWORD` | Only for `nn_use_saved_login: true`. The default is manual sign-in. MFA stays interactive. |
 | `DOCKER_GHCR_PASS` | When you set `docker_ghcr_user` in inventory for [private image pulls](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry). Omit the username for public or pre-authenticated pulls. Docker can persist the registry login on the host. |
 
 Keep TOTP seeds and recovery codes out of this folder. Ansible writes the selected keys and optional login pair to root-owned files with mode `0440` on the Docker host. The container reads them through the read-only mount. Protect host storage and backups. Switching back to manual login removes the saved email and password files. The Infisical machine credentials stay on the controller.
@@ -97,15 +105,15 @@ Use [desktop.example.toml](desktop.example.toml) as a separate optional `notesno
 In ChatGPT desktop's local Codex experience open **Settings → MCP servers**, restart the configured server if prompted, and check `/mcp` in a fresh local chat. Avoid duplicate configurations. Use tool discovery first. The stateless JSON endpoint supports MCP initialization, notifications (202), ping, tool listing and calls. GET returns 405. No streaming or shared session cookie is required. Confirm exactly `search_notes` and `read_note` are available. Discovery works while signed out.
 
 1. Open the owner page in a private browser. Check the hostname and TLS certificate before entering any secrets. Unlock with the owner key. Start sign-in intentionally. A login may send an MFA code and register a device. The login challenge expires in five minutes.
-2. If offered, select an enrolled authenticator app or the allowed email/SMS method. Enter the current code yourself. Once signed in, keep the page open. The owner key is held by the page in memory. Do not save browser form data. Closing the tab does not end the session.
-3. For the first authorized test, use a disposable account containing a synthetic note. Ask the client to search only for its unique title. Review the tool name and untrusted arguments on the owner page. Select **Allow once** or **Deny**. Repeat for reading that specific result. There is one pending call at a time, a 45-second approval limit, and a 30-minute signed-in session limit. Denial, stale approvals and expiry prevent the pending fetch. A client timeout can occur even after an approval.
-4. Select **End session** and verify logout in Notesnook. Expiry or logout requests a best-effort token revocation and recycles the service. A successful logout request can leave device records. Check sessions and revoke the device if necessary. The UI cannot guarantee remote logout.
+2. If offered, select an enrolled authenticator app or the allowed email/SMS method. Enter the current code yourself. Keep the page open for prompts. The owner key is held by the page in memory. Do not save browser form data. Closing the tab does not end the session.
+3. For the first authorized test, use a disposable account containing a synthetic note. Ask the client to search only for its unique title. Review the tool name and untrusted arguments on the owner page. Select **Allow once** or **Deny**. Repeat for reading that specific result. Only one call can run at a time. A client timeout can occur even after approval. See [remembering approvals](#remembering-approvals) for ongoing use.
+4. Select **End session** and verify logout in Notesnook. Logout requests a best-effort token revocation and recycles the service. A successful logout request can leave device records. Check sessions and revoke the device if necessary. The UI cannot guarantee remote logout.
 
 ## Limits and revocation
 
 - This is a single-owner service. All reader key holders share one account. An API key is not per-user OAuth. It has no user-level scopes. The allowlist is local. The underlying Notesnook session is not read-only at the server. A refresh may download broad synced data into memory and affect sync or device metadata. Unlocked archived notes may match. There is no separate Inbox permission or Inbox tool. Never treat a narrow query as account isolation.
 - The service rejects missing, conflicting, malformed and wrong keys. It throttles failed authentication by source IP. Keep it on a private network. One shared IP can experience a temporary lockout. Browser rendering, live authentication, remote client compatibility and an actual Ansible deployment still require validation in the chosen environment.
-- To stop access, end the session, then run `sudo docker stop notesnook_mcp` on the target. Disable the hosted client entry. Verify Notesnook session and device revocation. Rotate the keys in Infisical, rerun the playbook and update the client. Revoking the machine identity prevents future reads but leaves deployed files in place. Roll back by setting the previous known-good image digest. On retirement remove only the dedicated container and credentials. Coordinate any shared GHCR logout with the other deployments. Existing chats may retain returned content.
+- To stop access, revoke any saved approval, end the session, then run `sudo docker stop notesnook_mcp` on the target. Disable the hosted client entry. Verify Notesnook session and device revocation. Rotate the keys in Infisical, rerun the playbook and update the client. Revoking the machine identity prevents future reads but leaves deployed files in place. Roll back by setting the previous known-good image digest. On retirement remove only the dedicated container, state volume and credentials. Coordinate any shared GHCR logout with the other deployments. Existing chats may retain returned content.
 
 ## References
 

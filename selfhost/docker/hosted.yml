@@ -1,5 +1,6 @@
 # Mount only cert, tls and owner in the credentials directory. The owner
 # creates and rotates the MCP reader key in the HTML control page.
+# The private reader-state volume also holds the optional approval digest.
 services:
   notesnook:
     image: "${NN_IMAGE:?Set NN_IMAGE to a published GHCR digest}"

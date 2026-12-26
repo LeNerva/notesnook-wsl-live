@@ -23,7 +23,7 @@ pinned = {
     addon:{'arm64':'ab5704a525d6a3d1ee00d3794eb9bd0f65aea286067ca4c10cd60fdd8d8fcb4c',
            'x64':'a355805ea3a474f25c3513ec8f4814e057de9a6ce404f8aa972464c2f653c27c'}[arch],
     'vendor/notesnook/packages/sodium/dist/node.js':'5ea4ec8636001f448d548701255fa9dc3614c5e9354a0e99f680f38874956be0',
-    'client.mts':'3688af5a436ba76a86feb8747b0560bfe6c99b2565bcad5344226fca7b492c11',
+    'client.mts':'93914b11b2a4cfe889f594efe16cd025fb58ef6471aba8789e8e387562b42c12',
     'mcp.mts':'60622d28ab1fbc312a58cc618eb768078e4cef1697ffe807ffdbc4a0cf1699a0',
     'mirror.mts':'99aab02fa06bd2edfc147ebc9a02a23ac86d5b5c75dae7bf0d95bcbf4e3c9a00',
     'vendor/notesnook/packages/core/dist/cjs/index.js':'04c93c82715027f95cc7e5728fee0f9d559a77cd2bb5da9f923def6a42a0a738',
