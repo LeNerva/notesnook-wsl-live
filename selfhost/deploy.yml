@@ -1,0 +1,128 @@
+---
+- name: Deploy Notesnook MCP from GHCR
+  hosts: personal_hosts
+  become: true
+  vars:
+    nn_dir: /etc/nn-mcp-container
+    # Existing inventories without an Infisical block still accept Ansible variables.
+    nn_saved_login: "{{ nn_use_saved_login | default(nn_use_vault_login | default(false)) }}"
+    nn_registry_login: "{{ (docker_ghcr_user is defined) if nn_infisical is defined else (docker_ghcr_pass is defined) }}"
+    nn_secrets: >-
+      {{ nn_infisical_result.secrets if nn_infisical is defined else
+         {'NN_OWNER_KEY': nn_owner_key, 'NN_READER_KEY': nn_reader_key,
+          'NN_EMAIL': nn_email | default(''), 'NN_PASSWORD': nn_password | default(''),
+          'DOCKER_GHCR_PASS': docker_ghcr_pass | default('')} }}
+  tasks:
+    - name: Require a private listener, GHCR image and explicit login policy
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.architecture in ['aarch64','x86_64']
+          - nn_image is match('^ghcr[.]io/[a-z0-9_.-]+/[a-z0-9_.-]+(:[A-Za-z0-9_.-]+|@sha256:[0-9a-f]{64})$')
+          - nn_hostname is match('^[a-z0-9][a-z0-9.-]+[a-z0-9]$')
+          - nn_bind is match('^(10[.]|172[.](1[6-9]|2[0-9]|3[01])[.]|192[.]168[.]|127[.])')
+          - nn_bind in ansible_facts.all_ipv4_addresses or nn_bind == '127.0.0.1'
+          - nn_saved_login is boolean
+          - nn_use_saved_login is not defined or nn_use_vault_login is not defined
+
+    - name: Load the dedicated Infisical folder on the controller
+      ansible.builtin.include_tasks: infisical.yml
+      when: nn_infisical is defined
+
+    - name: Validate both keys and any selected login credentials before changing the host
+      ansible.builtin.assert:
+        that:
+          - nn_secrets is mapping
+          - nn_secrets.NN_READER_KEY is string and nn_secrets.NN_READER_KEY is regex('[0-9a-f]{64}', match_type='fullmatch')
+          - nn_secrets.NN_OWNER_KEY is string and nn_secrets.NN_OWNER_KEY is regex('[0-9a-f]{64}', match_type='fullmatch')
+          - nn_secrets.NN_READER_KEY != nn_secrets.NN_OWNER_KEY
+          - nn_secrets.NN_READER_KEY | list | unique | length >= 10
+          - nn_secrets.NN_OWNER_KEY | list | unique | length >= 10
+          - not nn_saved_login or (nn_secrets.NN_EMAIL is string and nn_secrets.NN_EMAIL | length > 0)
+          - not nn_saved_login or (nn_secrets.NN_PASSWORD is string and nn_secrets.NN_PASSWORD | length > 0)
+          - not nn_registry_login or (docker_ghcr_user is string and docker_ghcr_user | length > 0)
+          - not nn_registry_login or (nn_secrets.DOCKER_GHCR_PASS is string and nn_secrets.DOCKER_GHCR_PASS | length > 0)
+      no_log: true
+
+    - name: Log into GHCR for private packages
+      community.docker.docker_login:
+        registry_url: https://ghcr.io
+        username: "{{ docker_ghcr_user }}"
+        password: "{{ nn_secrets.DOCKER_GHCR_PASS }}"
+        reauthorize: false
+      when: nn_registry_login
+      no_log: true
+
+    - name: Protect the dedicated container credential directory
+      ansible.builtin.file:
+        path: "{{ nn_dir }}"
+        state: directory
+        owner: root
+        group: "10001"
+        mode: "0750"
+
+    - name: Require dedicated TLS files readable by the container
+      ansible.builtin.stat:
+        path: "{{ nn_dir }}/{{ item }}"
+        get_checksum: false
+      loop: [cert, tls]
+      register: pem
+      failed_when: >-
+        not (pem.stat.isreg | default(false)) or pem.stat.uid != 0 or
+        pem.stat.gid != 10001 or pem.stat.mode not in ['0440','0640']
+
+    - name: Write only the selected keys and optional login credentials
+      ansible.builtin.copy:
+        dest: "{{ nn_dir }}/{{ item }}"
+        content: "{{ nn_secrets[fields[item]] }}"
+        owner: root
+        group: "10001"
+        mode: "0440"
+      loop: "{{ ['owner', 'reader'] + (['email', 'password'] if nn_saved_login else []) }}"
+      vars:
+        fields: {owner: NN_OWNER_KEY, reader: NN_READER_KEY, email: NN_EMAIL, password: NN_PASSWORD}
+      no_log: true
+      diff: false
+      register: credentials
+
+    - name: Remove prior login files when switching to manual login
+      ansible.builtin.file:
+        path: "{{ nn_dir }}/{{ item }}"
+        state: absent
+      loop: [email, password]
+      when: not nn_saved_login
+      register: removed
+
+    - name: Run the private Notesnook MCP container
+      community.docker.docker_container:
+        name: notesnook_mcp
+        image: "{{ nn_image }}"
+        pull: always
+        state: started
+        restart_policy: unless-stopped
+        restart: "{{ credentials.changed or (removed.changed | default(false)) or (nn_restart | default(false) | bool) }}"
+        stop_timeout: 15
+        user: "10001:10001"
+        read_only: true
+        cap_drop: [ALL]
+        security_opts: ["no-new-privileges:true"]
+        ulimits: ["core:0:0"]
+        ports: ["{{ nn_bind }}:8443:8443"]
+        volumes: ["{{ nn_dir }}:/run/nn-mcp:ro,Z"]
+        env:
+          NN_MODE: hosted
+          NN_ORIGIN: "https://{{ nn_hostname }}:8443"
+          NN_VAULT: "{{ ('yes' if nn_saved_login else 'no') | string }}"
+
+    - name: Confirm TLS and unauthenticated rejection without signing in
+      ansible.builtin.uri:
+        url: "https://{{ nn_hostname }}:8443/mcp"
+        method: POST
+        status_code: 401
+        use_proxy: false
+        use_netrc: false
+        validate_certs: true
+        follow_redirects: none
+      register: health
+      retries: 5
+      delay: 3
+      until: health.status | default(0) == 401

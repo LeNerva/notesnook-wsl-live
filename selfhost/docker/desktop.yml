@@ -1,0 +1,15 @@
+services:
+  notesnook:
+    image: "${NN_IMAGE:?Set NN_IMAGE to the published GHCR image}"
+    container_name: notesnook-mcp
+    network_mode: host
+    environment:
+      NN_MODE: desktop
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    ulimits:
+      core: 0
+    stop_grace_period: 15s

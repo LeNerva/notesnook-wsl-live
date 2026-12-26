@@ -1,0 +1,9 @@
+# Optional remote alternative. Do not place API key values in this file.
+[mcp_servers.notesnook_hosted]
+url = "https://notes.internal.example:8443/mcp"
+bearer_token_env_var = "NOTESNOOK_MCP_READER_KEY"
+# To use X-API-Key instead, remove bearer_token_env_var and uncomment the next line.
+# env_http_headers = { "X-API-Key" = "NOTESNOOK_MCP_READER_KEY" }
+enabled_tools = ["search_notes", "read_note"]
+default_tools_approval_mode = "prompt"
+tool_timeout_sec = 180

@@ -1,0 +1,11 @@
+# Optional fallback only. Omit nn_infisical in inventory to use Ansible variables.
+# Schema only. Create a fresh encrypted file outside the repository.
+# Generate these independently using openssl rand -hex 32 twice.
+nn_reader_key: "REPLACE_WITH_64_RANDOM_LOWERCASE_HEX_DIGITS"
+nn_owner_key: "REPLACE_WITH_DIFFERENT_64_RANDOM_LOWERCASE_HEX_DIGITS"
+# Add the next two fields only for nn_use_saved_login: true.
+# nn_email: "user@example.invalid"
+# nn_password: "REPLACE_INSIDE_VAULT"
+# Never store a TOTP seed or recovery codes here.
+# For private GHCR only, reuse the existing encrypted variable if available.
+# docker_ghcr_pass: "RESTRICTED_READ_PACKAGES_TOKEN"

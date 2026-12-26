@@ -1,0 +1,16 @@
+personal_hosts:
+  hosts:
+    notes:
+      ansible_host: 10.42.0.12
+      ansible_user: deploy
+      nn_image: ghcr.io/replace-owner/replace-repository:latest
+      nn_hostname: notes.internal.example
+      nn_bind: 10.42.0.12
+      nn_use_saved_login: false
+      nn_infisical:
+        url: https://infisical.example.com
+        project_id: replace-with-project-id
+        env_slug: prod
+        path: /notesnook-mcp
+      # Private GHCR only. Requires DOCKER_GHCR_PASS in the same folder.
+      # docker_ghcr_user: your-github-username

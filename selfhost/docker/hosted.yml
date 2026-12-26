@@ -1,0 +1,31 @@
+# Mount only cert, tls and owner in the credentials directory. The owner
+# creates and rotates the MCP reader key in the HTML control page.
+services:
+  notesnook:
+    image: "${NN_IMAGE:?Set NN_IMAGE to a published GHCR digest}"
+    environment:
+      NN_MODE: hosted
+      NN_ORIGIN: "https://${NN_HOSTNAME:?Set the TLS hostname}:8443"
+      NN_KEY_DIR: /var/lib/nn-keys
+      NN_QUERY_KEY: "${NN_QUERY_KEY:-no}"
+    ports:
+      - "${NN_PRIVATE_IP:-127.0.0.1}:8443:8443"
+    volumes:
+      - type: bind
+        source: "${NN_CREDENTIALS_DIR:?Set the credential directory}"
+        target: /run/nn-mcp
+        read_only: true
+        bind:
+          create_host_path: false
+      - reader-state:/var/lib/nn-keys
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    ulimits:
+      core: 0
+    restart: unless-stopped
+    stop_grace_period: 15s
+volumes:
+  reader-state:

@@ -1,0 +1,32 @@
+services:
+  notesnook:
+    image: "notesnook-mcp:${NN_SHA256:?Set NN_SHA256}"
+    pull_policy: never
+    build:
+      context: .
+      network: none
+      args:
+        NN_BASE: "${NN_BASE:?Set the approved base image digest}"
+        NN_SHA256: "${NN_SHA256:?Set the trusted release SHA-256}"
+    environment:
+      NN_MODE: hosted
+      NN_ORIGIN: "https://${NN_HOSTNAME:?Set the TLS hostname}:8443"
+      NN_VAULT: "${NN_VAULT:-no}"
+    ports:
+      - "${NN_PRIVATE_IP:-127.0.0.1}:8443:8443"
+    volumes:
+      - type: bind
+        source: "${NN_CREDENTIALS_DIR:?Select a private credential directory}"
+        target: /run/nn-mcp
+        read_only: true
+        bind:
+          create_host_path: false
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    ulimits:
+      core: 0
+    restart: unless-stopped
+    stop_grace_period: 15s

@@ -1,0 +1,7 @@
+# Example for Codex running in the same WSL distribution as the helper.
+[mcp_servers.notesnook_live]
+command = "/usr/bin/python3"
+args = ["-I", "-B", "-S", "/home/YOU/notesnook-wsl-live/wsl.py", "--stdio"]
+enabled_tools = ["search_notes", "read_note"]
+default_tools_approval_mode = "prompt"
+tool_timeout_sec = 180

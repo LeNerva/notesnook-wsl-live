@@ -1,0 +1,14 @@
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.mjs text eol=lf
+*.mts text eol=lf
+*.sha256 text eol=lf
+.node-version text eol=lf
+*.toml text eol=lf
+*.j2 text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+Dockerfile text eol=lf
+LICENSE text eol=lf

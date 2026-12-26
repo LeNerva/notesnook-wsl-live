@@ -1,0 +1,159 @@
+name: Update Notesnook Core
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notesnook-core-update
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main' && vars.CORE_UPDATES_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      core: ${{ steps.plan.outputs.core }}
+      reason: ${{ steps.plan.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -IBS -m unittest discover -s automation -p 'test_*.py'
+      - id: plan
+        name: Check age, advisories, pinned inputs and locks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IBS automation/core_update.py plan
+      - if: steps.plan.outputs.tag
+        run: |
+          git diff --binary --exit-code -- .github automation
+          git diff --binary > "$RUNNER_TEMP/pins.patch"
+          test -s "$RUNNER_TEMP/pins.patch"
+      - if: steps.plan.outputs.tag
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-plan
+          path: |
+            ${{ runner.temp }}/pins.patch
+            ${{ runner.temp }}/notes.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  measure:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      digest: ${{ steps.compile.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: core-plan
+          path: ${{ runner.temp }}
+      - run: git apply --index "$RUNNER_TEMP/pins.patch"
+      - id: compile
+        env:
+          NODE_ARCH: x64
+          IMAGE_ARCH: amd64
+        run: bash selfhost/docker/ci.sh --measure-core
+
+  propose:
+    needs: [plan, measure]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      head: ${{ steps.commit.outputs.head }}
+      number: ${{ steps.pr.outputs.number }}
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      CORE: ${{ needs.plan.outputs.core }}
+      REASON: ${{ needs.plan.outputs.reason }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: core-plan
+          path: ${{ runner.temp }}
+      - run: git apply --index "$RUNNER_TEMP/pins.patch"
+      - name: Review upstream changelog and adapt read APIs
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CORE_SHA256: ${{ needs.measure.outputs.digest }}
+        run: python3 -IBS automation/core_update.py review
+      - id: commit
+        run: |
+          set -euo pipefail
+          git switch -c "bot/notesnook-$TAG"
+          git add -- selfhost/bundle.py client.mts core-adapter.mts synthetic.test.mjs mfa.test.mjs
+          git diff --cached --check
+          git -c user.name='Notesnook dependency bot' -c user.email='notesnook-bot@users.noreply.github.com' \
+            commit -m "Update Notesnook Core to $CORE ($TAG)"
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.CORE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CORE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - id: pr
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          branch="bot/notesnook-$TAG"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f base=main -f head="$branch" \
+            -f title="Update Notesnook Core to $CORE ($TAG)" \
+            -f body="Policy: $REASON. DeepSeek reviewed https://github.com/streetwriters/notesnook/releases/tag/$TAG. Both native builds must pass." --jq .number)
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+  merge:
+    needs: [plan, propose]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 57
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    env:
+      PR: ${{ needs.propose.outputs.number }}
+      HEAD_SHA: ${{ needs.propose.outputs.head }}
+      CORE: ${{ needs.plan.outputs.core }}
+      TAG: ${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require successful GHCR pull-request CI for this exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IBS automation/core_update.py wait
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        id: app
+        with:
+          client-id: ${{ vars.CORE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CORE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Merge tested head without bypassing branch protection
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          result=$(gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$PR/merge" \
+            -f sha="$HEAD_SHA" -f merge_method=squash --jq .merged)
+          test "$result" = true
