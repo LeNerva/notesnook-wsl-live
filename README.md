@@ -29,7 +29,7 @@ After the first GHCR publication, replace `OWNER/REPOSITORY` with the lowercase 
 docker run --rm -d --name notesnook-mcp --network host --read-only --cap-drop ALL --security-opt no-new-privileges=true --ulimit core=0 -e NN_MODE=desktop -e NN_APPROVAL_DIR=/var/lib/nn-keys -v notesnook-approvals:/var/lib/nn-keys ghcr.io/OWNER/REPOSITORY:latest
 ```
 
-Open [Session control](http://127.0.0.1:8787/), select **Start sign-in** and follow the prompts. Add the [local MCP endpoint](CHATGPT-MCP.md#1-docker) to your client. Select **End session** to request logout and stop the container.
+Open [Session control](http://127.0.0.1:8787/), select **Start sign-in** and follow the prompts. Add the [Codex HTTP configuration](CHATGPT-MCP.md#connect-codex-over-http) to your MCP settings. Select **End session** to request logout and stop the container.
 
 The private Docker volume stores only a digest for the approved account. Reuse the same volume after upgrades. Omit both `NN_APPROVAL_DIR` and the volume to require an approval each time. Docker keeps Notesnook tokens, decryption keys and synced notes in memory.
 
@@ -51,7 +51,7 @@ Use [Ansible with Infisical](selfhost/README.md) for managed owner and reader ke
 
 ## Build and publish
 
-[Build locally](BUILD.md) or use [GitHub Actions](.github/workflows/ghcr.yml). Pull requests run checks on native Linux AMD64 and ARM64. On main or a release tag, the publish job uploads the tested images to `ghcr.io/<owner>/<repository>` and creates a multi-platform index. The repo must allow Actions and package writes. The normal build uses `GITHUB_TOKEN` and needs no Notesnook account or updater secrets. Review the package visibility and [distribution notes](selfhost/README.md#1-choose-the-ghcr-image) before sharing.
+[Build locally](BUILD.md) or use [GitHub Actions](.github/workflows/ghcr.yml). Pull requests run checks on native Linux AMD64 and ARM64. On `master` or a release tag, the publish job uploads the tested images to `ghcr.io/<owner>/<repository>` and creates a multi-platform index. The repo must allow Actions and package writes. The normal build uses `GITHUB_TOKEN` and needs no Notesnook account or updater secrets. Review the package visibility and [distribution notes](selfhost/README.md#1-choose-the-ghcr-image) before sharing.
 
 Local verification covered an ARM64 build, isolated container tests and Compose validation. Native AMD64, GitHub-hosted execution, remote deployment and live hosted login remain integration checks.
 

@@ -1,10 +1,10 @@
 # Automatic Notesnook Core updates
 
-The [updater](../.github/workflows/core-update.yml) is opt-in. It runs at minute 17 each hour and supports manual dispatch on `main`. It updates the connector repository. The separate [image workflow](../.github/workflows/ghcr.yml) publishes a fresh GHCR image after merge. It never runs the Ansible playbook.
+The [updater](../.github/workflows/core-update.yml) is opt-in. It runs at minute 17 each hour and supports manual dispatch on `master`. It updates the connector repository. The separate [image workflow](../.github/workflows/ghcr.yml) publishes a fresh GHCR image after merge. It never runs the Ansible playbook.
 
 ## Enable in GitHub
 
-1. Use a private GitHub App installed only on the target repository. Grant repository **Contents** and **Pull requests** read/write. Keep branch protections in place and do not give the app a bypass. Enable squash merging. Require the `image-amd64` and `image-arm64` checks and up-to-date branches on main. A mandatory human approval will pause automation.
+1. Use a private GitHub App installed only on the target repository. Grant repository **Contents** and **Pull requests** read/write. Keep branch protections in place and do not give the app a bypass. Enable squash merging. Require the `image-amd64` and `image-arm64` checks and up-to-date branches on `master`. A mandatory human approval will pause automation.
 2. In **Settings → Secrets and variables → Actions**, set the following values. Never commit them or paste them into chat.
 
 | Kind | Name | Value |
@@ -14,7 +14,7 @@ The [updater](../.github/workflows/core-update.yml) is opt-in. It runs at minute
 | Secret | `OPENROUTER_API_KEY` | Dedicated OpenRouter key with a spending limit |
 | Variable | `CORE_UPDATES_ENABLED` | `true` when ready, `false` to disable future runs |
 
-3. Review the [workflow](../.github/workflows/core-update.yml) before enabling. Use **Actions → Update Notesnook Core → Run workflow** on main for the first check. This is a real run and can merge a qualifying update. The app token lets PR checks and post-merge publishing run under [GitHub's event rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
+3. Review the [workflow](../.github/workflows/core-update.yml) before enabling. Use **Actions → Update Notesnook Core → Run workflow** on `master` for the first check. This is a real run and can merge a qualifying update. The app token lets PR checks and post-merge publishing run under [GitHub's event rules](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 
 ## Release policy
 

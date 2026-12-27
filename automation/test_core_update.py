@@ -111,12 +111,16 @@ class Policy(unittest.TestCase):
         base="b"*40
         run={"id":1,"event":"pull_request","head_sha":head,"status":"completed","conclusion":"success"}
         jobs=[{"name":"image-"+a,"conclusion":"success"} for a in ("amd64","arm64")]
-        pull={"state":"open","draft":False,"base":{"ref":"main","sha":base},
+        pull={"state":"open","draft":False,"base":{"ref":"master","sha":base},
               "head":{"sha":head,"ref":"bot/notesnook-v3.4.16","repo":{"full_name":"test/repo"}}}
         with patch.dict(os.environ, GITHUB_REPOSITORY="test/repo",GITHUB_SHA=base,HEAD_SHA=head,
                         TAG="v3.4.16",PR="7",CORE="8.1.4"):
-            for scenario in ("clean","advisory","changed"):
-                data=pull if scenario!="changed" else dict(pull,base={"ref":"main","sha":"c"*40})
+            for scenario in ("clean","advisory","changed","wrong-branch"):
+                data=pull
+                if scenario=="changed":
+                    data=dict(pull,base={"ref":"master","sha":"c"*40})
+                if scenario=="wrong-branch":
+                    data=dict(pull,base={"ref":"main","sha":base})
                 responses=[{"workflow_runs":[run]},{"jobs":jobs},data,
                            [alert()] if scenario=="advisory" else []]
                 with patch.object(u,"github",side_effect=responses):

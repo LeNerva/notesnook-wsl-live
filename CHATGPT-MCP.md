@@ -1,6 +1,6 @@
 # Run Notesnook MCP locally
 
-Choose one setup. Login can register a device, and a search can refresh your entire synced account.
+Choose one setup for `notesnook_live`. Login can register a device, and a search can refresh your entire synced account. The separate `notesnook_exports` demo searches selected files.
 
 **Want help?** These instructions were AI-written. Give an AI agent this file and the repo, with this prompt.
 
@@ -10,9 +10,25 @@ Choose one setup. Login can register a device, and a search can refresh your ent
 
 Start the container with the [desktop command](README.md#1-docker) or set `NN_IMAGE` to your GHCR image and run `docker compose -f selfhost/docker/desktop.yml up -d`. Desktop requires host networking. Only direct loopback clients qualify. No API key or TLS setup is needed. Keep this mode off shared systems and reverse proxies.
 
-1. Open [Session control](http://127.0.0.1:8787/) and sign in. Leave it open for prompts or select **Allow always** for both tools across restarts. This covers all local programs. **Revoke approval** restores prompts. Docker has no session timer. Sign in again after a restart.
-2. In **Settings → MCP servers**, add `notesnook_live` using Streamable HTTP at `http://127.0.0.1:8787/mcp`. Allow only `search_notes` and `read_note`, prompt for each call and allow a 180-second timeout.
-3. For stdio clients such as Claude Desktop's local MCP configuration, use the following instead. Docker must be available to the desktop app. The fixed command opens a relay to the existing session. Do not grant an agent general Docker access.
+Open [Session control](http://127.0.0.1:8787/) and sign in. Leave it open for prompts or select **Allow always** for both tools across restarts. This covers all local programs. **Revoke approval** restores prompts. Docker has no session timer. Sign in again after a restart.
+
+### Connect Codex over HTTP
+
+Open `%USERPROFILE%\.codex\config.toml` on Windows or `~/.codex/config.toml` on Linux or macOS. Add this block once. If switching from WSL, replace only the existing `[mcp_servers.notesnook_live]` section, removing its `command` and `args`. Keep other servers intact.
+
+```toml
+[mcp_servers.notesnook_live]
+url = "http://127.0.0.1:8787/mcp"
+enabled_tools = ["search_notes", "read_note"]
+default_tools_approval_mode = "prompt"
+tool_timeout_sec = 180
+```
+
+Save the file. In **Settings → MCP servers**, restart `notesnook_live` and [verify discovery](#verify-either-setup). Codex prompts independently of the connector’s **Allow always** setting. The browser page is for login. Codex uses the URL ending in `/mcp`. [Codex MCP settings](https://learn.chatgpt.com/docs/extend/mcp).
+
+### Other desktop clients using stdio
+
+For clients such as Claude Desktop, use the following configuration instead. Docker must be available to the desktop app. The fixed command opens a relay to the existing session. Do not grant an agent general Docker access.
 
 ```json
 {
@@ -35,7 +51,7 @@ After the [Linux build](BUILD.md), run this from the project root in a private L
 python3 -I -B -S ./wsl.py --live-login
 ```
 
-Leave the terminal open. Configure **`notesnook_live`** once, using the same Linux user. This server searches your live synced account. The separate `notesnook_exports` demo only searches selected files.
+Leave the terminal open. Configure **`notesnook_live`** once, using the same Linux user. If switching from Docker, replace its HTTP block with the stdio configuration for your platform.
 
 - **Linux** — adapt [codex.example.toml](codex.example.toml) with the absolute script path.
 - **Windows** — add the following to `%USERPROFILE%\.codex\config.toml`. Substitute your WSL distribution, user and path.
@@ -74,6 +90,8 @@ Resume checks the remote profile and keys and registers a **new sync device** so
 
 ## Verify either setup
 
-In a fresh local Codex chat, type `/mcp`. Confirm only `search_notes` and `read_note` appear for your server and require approval. The local relay can list tools before login. Wait for **Ready** before requesting data. If a chat only sees the demo, restart the MCP server and open a fresh chat. For a live test, use this prompt.
+In a fresh local Codex chat, type `/mcp`. Check that `notesnook_live` lists only `search_notes` and `read_note`. Discovery works while signed out. Wait for **Ready** before requesting data. If a chat only sees the demo, restart the MCP server and open a fresh chat.
 
-> Use only notesnook_live to search for my Priorities note. If unavailable, stop and report the error. Do not use exports or a browser.
+For a live check, create and sync a note titled `NN-MCP-test`, then send this prompt to Codex.
+
+> Use only notesnook_live to search for "NN-MCP-test" and read the exact match. If unavailable, stop and report the error. Do not use exports or a browser.

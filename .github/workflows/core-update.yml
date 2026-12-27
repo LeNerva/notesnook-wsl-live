@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main' && vars.CORE_UPDATES_ENABLED == 'true'
+    if: github.ref == 'refs/heads/master' && vars.CORE_UPDATES_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -116,7 +116,7 @@ jobs:
           set -euo pipefail
           branch="bot/notesnook-$TAG"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
-          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f base=main -f head="$branch" \
+          number=$(gh api "repos/$GITHUB_REPOSITORY/pulls" -f base=master -f head="$branch" \
             -f title="Update Notesnook Core to $CORE ($TAG)" \
             -f body="Policy: $REASON. DeepSeek reviewed https://github.com/streetwriters/notesnook/releases/tag/$TAG. Both native builds must pass." --jq .number)
           echo "number=$number" >> "$GITHUB_OUTPUT"

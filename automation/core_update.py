@@ -310,7 +310,7 @@ def wait():
         raise TimeoutError("No passing PR validation within 52 minutes")
     pull = github(f"repos/{repo}/pulls/{pr}")
     require(pull["state"] == "open" and not pull["draft"]
-            and pull["base"]["ref"] == "main" and pull["base"]["sha"] == base
+            and pull["base"]["ref"] == "master" and pull["base"]["sha"] == base
             and pull["head"]["ref"] == branch and pull["head"]["sha"] == head
             and pull["head"]["repo"]["full_name"] == repo, "PR or base changed; revalidate manually")
     require(not advisories(os.environ["CORE"]), "New candidate advisory before merge")
